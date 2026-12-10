@@ -56,14 +56,15 @@ Kurzfassung: **Im Code steht kein Schlüssel, und es gibt keinen Server, der fre
 - Der Schlüssel geht **ausschließlich an `https://api.anthropic.com`**. Das erzwingt zusätzlich eine **Content-Security-Policy** (`connect-src`), die alle anderen Verbindungen blockiert.
 - Es werden **keine Fremdskripte** geladen: pdf.js und JSZip liegen unter `public/vendor/`, es gibt keinen Tracker und kein CDN.
 - Eingaben werden vor der Anzeige maskiert, Inline-Skripte sind per CSP verboten. Das erschwert das Einschleusen von Schadcode, der den Schlüssel auslesen könnte.
-- Deine Notizen liegen nur lokal. An Anthropic gehen nur die Seiten, für die du Fragen erzeugst.
+- Deine Notizen liegen nur lokal. An Anthropic gehen die Seiten, für die du Fragen erzeugst, **und** Seiten, die die App im Hintergrund zum „Lesen“ der Handschrift abschickt, sobald die KI eingerichtet ist und du schreibst (Vault/✨-Fenster). Wer das nicht will, wählt „Erstmal ohne KI“. Im Direkt-Modus liegen die gelesenen Texte lokal; im Server-Modus werden Seitenbilder und gelesene Texte auf **deinem** Server gespeichert (`daten/vault`).
 - Ein **Fork gibt niemandem Zugriff auf deinen Schlüssel**: Er liegt im Browser-Speicher deines Geräts, nicht im Repository und nicht in GitHub.
 
 Grenzen, die du kennen solltest:
 
 - Wer dein **entsperrtes Gerät** benutzt, kann die KI benutzen. Wähle eine gute Passphrase und setze ein **Ausgabenlimit** in der Anthropic-Console.
 - Wenn du auf eine **fremde Fork-Adresse** gehst, läuft dort fremder Code. Trage deinen Schlüssel nur in deiner eigenen, selbst veröffentlichten Kopie ein.
-- Ohne Passphrase liegt der Schlüssel unverschlüsselt im Browser (die App warnt davor).
+- Die Passphrase ist Pflicht (mindestens 8 Zeichen). Nur wenn der Browser keine Verschlüsselung anbietet (Seite nicht über https), würde der Schlüssel unverschlüsselt liegen – die App warnt dann.
+- **GitHub Pages teilt den Speicher pro Konto:** Alle Projektseiten unter `https://<name>.github.io/…` haben denselben Browser-Ursprung. Ein anderes Repo desselben Kontos könnte den gespeicherten (verschlüsselten) Schlüssel und deine Notizen lesen oder austauschen. Veröffentliche diese App deshalb **mit einem eigenen GitHub-Konto bzw. einer Organisation, die sonst keine fremden Seiten hostet**, oder mit eigener Domain (Settings → Pages → Custom domain).
 - Löschst du in Safari die Website-Daten, sind Schlüssel **und Notizen** weg. Mach regelmäßig ein **Backup** (🔑 KI-Einrichtung → Backup erstellen). Das Backup enthält den Schlüssel nicht.
 
 Sicherheitslücken bitte als privaten Hinweis melden (siehe `SECURITY.md`).

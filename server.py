@@ -17,7 +17,16 @@ DATEN = os.environ.get("DATEN", os.path.join(HIER, "daten"))
 lock = threading.Lock(); nutzung = {}
 lese_sem = threading.Semaphore(2)
 VAULT = os.path.join(DATEN, 'vault')
-ID = re.compile(r'^[A-Za-z0-9]{4,24}$')
+class _FullMatch:
+    def __init__(s, p): s.p = re.compile(p)
+    def match(s, v): return s.p.fullmatch(v)
+ID = _FullMatch(r'[A-Za-z0-9]{4,24}')
+vlock = threading.Lock()   # Lese-/Schreibzugriffe auf die Vault-Dateien
+
+def schreibe(pfad, obj):
+    t = pfad + '.tmp'
+    with open(t, 'w') as h: json.dump(obj, h, ensure_ascii=False)
+    os.replace(t, pfad)
 
 LEVELS = {
     "gut": "GUT (Anforderungsbereich II): Zusammenhaenge erklaeren, Begruendungen, Vergleiche, Ursache-Wirkung. Fragen, die zeigen, dass man das Thema verstanden hat, nicht nur auswendig kann.",
@@ -104,7 +113,7 @@ Antworte NUR mit gueltigem JSON: {{"seiten":[{{"id":"<Dateiname ohne .jpg>","tex
             x = bekannt.get(str(r.get("id", "")))
             if not x: continue
             rec = {"hash": str(x.get("hash", ""))[:64], "n": int(x.get("n", 0)), "text": str(r.get("text", ""))[:40000], "zeit": date.today().isoformat()}
-            with open(os.path.join(d, x["id"] + ".json"), "w") as f: json.dump(rec, f, ensure_ascii=False)
+            with vlock: schreibe(os.path.join(d, x["id"] + ".json"), rec)
             fertig[x["id"]] = rec["hash"]
         return 200, {"gelesen": fertig}
     finally:
@@ -121,10 +130,11 @@ def vault_info(b):
             if not ID.match(sid) or not os.path.isfile(p): continue
             try:
                 n = int(n)
-                with open(p) as h: rec = json.load(h)
-                if rec.get("n") != n:
-                    rec["n"] = n
-                    with open(p, "w") as h: json.dump(rec, h, ensure_ascii=False)
+                with vlock:
+                    with open(p) as h: rec = json.load(h)
+                    if rec.get("n") != n:
+                        rec["n"] = n
+                        schreibe(p, rec)
             except Exception: pass
     v = vlesen(nb)
     out = {"seiten": {k: {"hash": r.get("hash", ""), "n": r.get("n", 0)} for k, r in v.items()}}
@@ -190,7 +200,10 @@ def frage(b):
 class H(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=os.path.join(HIER, "public"), **k)
     def log_message(self, *a): pass
-    def end_headers(self): self.send_header("Cache-Control", "no-cache"); super().end_headers()
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-cache"); self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY"); self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
     def do_GET(self):
         if self.path.split("?")[0] == "/api/modus": return self.antwort(200, {"modus": "server"})   # Erkennung für das Onboarding
         super().do_GET()
@@ -198,10 +211,12 @@ class H(SimpleHTTPRequestHandler):
         if self.path not in ("/api/fragen", "/api/lesen", "/api/vault"): return self.send_error(404)
         try:
             n = int(self.headers.get("content-length", 0))
-            if n > 120 * 1024 * 1024: raise ValueError
+            if n <= 0 or n > 40 * 1024 * 1024: raise ValueError
+            self.connection.settimeout(60)
             b = json.loads(self.rfile.read(n))
+            if not isinstance(b, dict): raise ValueError
         except Exception: return self.antwort(400, {"fehler": "Ungueltige Anfrage"})
-        if not PASSWORT or not hmac.compare_digest(str(b.get("passwort", "")), PASSWORT):
+        if not PASSWORT or not hmac.compare_digest(str(b.get("passwort", "")).encode("utf-8"), PASSWORT.encode("utf-8")):
             return self.antwort(401, {"fehler": "Falsches Passwort"})
         if self.path == "/api/lesen": return self.antwort(*lesen(b))
         if self.path == "/api/vault": return self.antwort(*vault_info(b))

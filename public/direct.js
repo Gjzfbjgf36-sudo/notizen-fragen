@@ -39,18 +39,19 @@
   const fail = (code, msg) => Object.assign(new Error(msg), { code });
   const getModel = () => (MODELS[LS.get('nf_model')] ? LS.get('nf_model') : 'claude-sonnet-5-5');
   async function claude(content, { max = 4096, timeout = 150000, key = memKey, model = getModel() } = {}) {
+    if (mode === 'none' && key === memKey) throw fail(400, 'KI ist ausgeschaltet – unter „🔑 KI-Einrichtung“ einschalten.');
     if (!key) throw fail(400, rec() ? 'KI gesperrt – Seite neu laden und Passphrase eingeben.' : 'Noch kein KI-Schlüssel – unten links auf „🔑 KI-Einrichtung“ tippen.');
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), timeout);
-    let r;
+    let r, j;
     try {
       r = await _fetch(API, {
         method: 'POST', signal: ctl.signal, referrerPolicy: 'no-referrer', credentials: 'omit',
         headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
         body: JSON.stringify({ model, max_tokens: max, messages: [{ role: 'user', content }] }),
       });
+      j = await r.json().catch(() => ({}));
     } catch (e) { throw fail(502, e.name === 'AbortError' ? 'Claude hat zu lange gebraucht – weniger Seiten wählen.' : 'Keine Verbindung zu Anthropic (offline?).'); }
     finally { clearTimeout(to); }
-    const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const m = j && j.error && j.error.message || '';
       if (r.status === 401) throw fail(400, 'API-Schlüssel ungültig oder gelöscht – in der 🔑 KI-Einrichtung neu eintragen.');
@@ -146,7 +147,7 @@ Antworte NUR mit gültigem JSON: {"seiten":[{"id":"<ID der Seite>","text":"<Mark
   }
 
   /* ---------- Oberfläche: Entsperren, Onboarding, Einstellungen ---------- */
-  const close = () => { const d = $('dlg'); delete d.dataset.lock; closeDlg(); };
+  const close = () => { const d = $('dlg'); delete d.dataset.lock; d.querySelectorAll('input').forEach((i) => { i.value = ''; }); closeDlg(); d.innerHTML = ''; };
   const lockDlg = (html) => { const d = dialog(html); d.dataset.lock = '1'; return d; };
 
   function unlockDlg() {
@@ -181,7 +182,7 @@ Antworte NUR mit gültigem JSON: {"seiten":[{"id":"<ID der Seite>","text":"<Mark
       '</div>' + (hasKey ? '<hr><b>Gespeichert:</b> Schlüssel (' + (r.enc ? 'verschlüsselt' : '<span style="color:#d11">unverschlüsselt</span>') + ') · Modell: <select id="mdl" style="width:auto;display:inline-block">' + Object.entries(MODELS).map(([k, v]) => '<option value="' + k + '"' + (k === getModel() ? ' selected' : '') + '>' + v + '</option>').join('') + '</select><div class="acts"><button class="btn" id="bk">Backup erstellen</button><button class="btn" id="rs">Backup einspielen</button><button class="btn" id="del" style="color:#d11">Schlüssel löschen</button></div>' : '<div class="acts"><button class="btn" id="bk">Backup erstellen</button><button class="btn" id="rs">Backup einspielen</button></div>') +
       '<div class="acts"><button class="btn" id="cl">Schließen</button></div>');
     d.querySelector('#cl').onclick = () => { if (!LS.get('nf_mode')) { LS.set('nf_mode', 'none'); mode = 'none'; apply(); } close(); };
-    d.querySelector('#mNone').onclick = () => { LS.set('nf_mode', 'none'); mode = 'none'; apply(); close(); toast('Ohne KI gestartet – Einrichtung später unter 🔑'); };
+    d.querySelector('#mNone').onclick = () => { LS.set('nf_mode', 'none'); mode = 'none'; memKey = null; apply(); close(); toast('Ohne KI gestartet – Einrichtung später unter 🔑'); };
     d.querySelector('#mServer').onclick = () => {
       LS.set('nf_mode', 'server'); LS.del('nf_pw'); close();
       dialog('<h3>🖥️ Eigener Server</h3><p>Mit einem Claude-Abo (Pro/Max) läuft die KI nicht im Browser, sondern auf deinem eigenen Server (<code>server.py</code> aus diesem Projekt). Anthropic erlaubt keine Abo-Anmeldung direkt im Browser. Die Schritte stehen in der <b>README → „Server-Modus“</b>.</p><p>Wenn dein Server läuft, öffne diese App von dort und gib im ✨-Dialog das Server-Passwort ein.</p><div class="acts"><button class="btn fill" id="o">Verstanden</button></div>').querySelector('#o').onclick = () => location.reload();
@@ -198,7 +199,7 @@ Antworte NUR mit gültigem JSON: {"seiten":[{"id":"<ID der Seite>","text":"<Mark
       '<h3>🔐 API-Schlüssel eintragen</h3>' +
       '<ol style="padding-left:20px;margin:6px 0"><li>Auf <b>console.anthropic.com</b> anmelden → <b>API Keys</b> → neuen Schlüssel erstellen.</li><li>Dort unter <b>Billing</b> Guthaben aufladen und ein <b>monatliches Limit</b> setzen.</li><li>Schlüssel hier einfügen.</li></ol>' +
       '<label>API-Schlüssel (beginnt mit sk-ant-)</label><input id="ky" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…">' +
-      (crypt ? '<label>Passphrase zum Verschlüsseln (empfohlen)</label><input id="pp" type="password" autocomplete="new-password" placeholder="mindestens 8 Zeichen"><div class="hint">Wird bei jedem Neustart der App abgefragt. Ohne sie ist der Schlüssel nicht lesbar.</div>' : '<div class="hint" style="color:#d11">Dieser Browser erlaubt hier keine Verschlüsselung (nur über https). Der Schlüssel würde unverschlüsselt gespeichert.</div>') +
+      (crypt ? '<label>Passphrase zum Verschlüsseln (Pflicht)</label><input id="pp" type="password" autocomplete="new-password" placeholder="mindestens 8 Zeichen"><div class="hint">Wird bei jedem Neustart der App abgefragt. Ohne sie ist der Schlüssel nicht lesbar.</div>' : '<div class="hint" style="color:#d11">Dieser Browser erlaubt hier keine Verschlüsselung (nur über https). Der Schlüssel würde unverschlüsselt gespeichert.</div>') +
       '<div class="hint">🔒 Der Schlüssel wird <b>nur auf diesem Gerät</b> gespeichert und geht <b>nur an api.anthropic.com</b>. Notiz-Bilder gehen für die KI-Fragen ebenfalls nur dorthin.</div>' +
       '<div class="err" id="er"></div><div class="acts"><button class="btn" id="bk">Zurück</button><button class="btn fill" id="ok">Testen &amp; speichern</button></div>');
     const er = d.querySelector('#er');
@@ -207,8 +208,7 @@ Antworte NUR mit gültigem JSON: {"seiten":[{"id":"<ID der Seite>","text":"<Mark
       const key = d.querySelector('#ky').value.trim(), pass = crypt ? d.querySelector('#pp').value : '';
       er.textContent = '';
       if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) { er.textContent = 'Das sieht nicht wie ein Anthropic-API-Schlüssel aus (sk-ant-…).'; return; }
-      if (crypt && !pass) { if (!confirm('Ohne Passphrase wird der Schlüssel unverschlüsselt im Browser abgelegt. Trotzdem so speichern?')) return; }
-      else if (crypt && pass.length < 8) { er.textContent = 'Passphrase: mindestens 8 Zeichen.'; return; }
+      if (crypt && pass.length < 8) { er.textContent = 'Passphrase: mindestens 8 Zeichen.'; return; }
       const btn = d.querySelector('#ok'); btn.disabled = true; btn.textContent = 'Teste …';
       try {
         if (!(await testKey(key, getModel()))) throw fail(502, 'Unerwartete Antwort von Claude');
@@ -239,11 +239,20 @@ Antworte NUR mit gültigem JSON: {"seiten":[{"id":"<ID der Seite>","text":"<Mark
       try {
         const z = await JSZip.loadAsync(f), rd = async (n) => JSON.parse(await z.file(n).async('string'));
         const items = await rd('items.json'), pages = await rd('pages.json'), vault = z.file('vault.json') ? await rd('vault.json') : [], meta = z.file('blobs.json') ? await rd('blobs.json') : {};
+        // Alles prüfen, bevor etwas geschrieben wird (ein manipuliertes Backup darf nichts halb überschreiben)
+        const okId = (v) => typeof v === 'string' && /^[A-Za-z0-9]{4,24}$/.test(v), arr = Array.isArray;
+        const KINDS = ['blank', 'lined', 'grid', 'dots', 'pdf', 'img', 'text'];
+        if (!arr(items) || !arr(pages) || !arr(vault) || items.length > 5000 || pages.length > 50000 || vault.length > 50000) throw new Error('Backup-Format ungültig');
+        for (const i of items) if (!i || !okId(i.id) || !['folder', 'notebook'].includes(i.type) || typeof i.name !== 'string' || (i.parent != null && !okId(i.parent)) || (i.color != null && !/^#[0-9a-f]{6}$/i.test(i.color)) || (i.type === 'notebook' && (!arr(i.pages) || !i.pages.every(okId)))) throw new Error('Backup enthält ungültige Einträge');
+        for (const p of pages) if (!p || !okId(p.id) || !p.bg || !KINDS.includes(p.bg.kind) || !(p.h > 100 && p.h < 20000) || !arr(p.strokes) || !arr(p.texts) || (p.bg.pdf != null && !okId(p.bg.pdf)) || (p.bg.img != null && !okId(p.bg.img))) throw new Error('Backup enthält ungültige Seiten');
+        for (const v of vault) if (!v || typeof v.id !== 'string' || !okId(v.nb) || !okId(v.pid) || typeof v.text !== 'string') throw new Error('Backup enthält ungültige Lese-Daten');
+        const bids = Object.keys(meta); if (!bids.every(okId) || bids.length > 20000) throw new Error('Backup enthält ungültige Dateien');
+        const blobs = []; for (const id of bids) { const e = z.file('blobs/' + id); if (e) blobs.push({ id, data: await e.async('arraybuffer'), type: /^(image\/[a-z0-9.+-]+)?$/.test(meta[id] || '') ? (meta[id] || undefined) : undefined }); }
         if (!confirm(items.length + ' Einträge einspielen? Vorhandene mit gleicher ID werden überschrieben.')) return;
-        for (const i of items) await dbPut('items', i);
+        for (const b of blobs) await dbPut('blobs', b);
         for (const p of pages) await dbPut('pages', p);
         for (const v of vault) await dbPut('vault', v);
-        for (const id of Object.keys(meta)) { const e = z.file('blobs/' + id); if (e) await dbPut('blobs', { id, data: await e.async('arraybuffer'), type: meta[id] || undefined }); }
+        for (const i of items) await dbPut('items', i);   // Notizbücher zuletzt: Verweise zeigen nie ins Leere
         toast('Backup eingespielt ✓', 3000); setTimeout(() => location.reload(), 800);
       } catch (e) { toast('Backup-Fehler: ' + e.message, 6000); }
     };

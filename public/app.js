@@ -2,7 +2,7 @@
 const PW = 820, DPR = Math.min(window.devicePixelRatio || 1, 3);
 const $ = (i) => document.getElementById(i);
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function needPdf() { if (typeof pdfjsLib === 'undefined') throw new Error('PDF-Bibliothek nicht geladen (offline?)'); if (!pdfjsLib.GlobalWorkerOptions.workerSrc) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js'; return pdfjsLib; }
 
 /* ---------- Speicher (IndexedDB) ---------- */
@@ -101,7 +101,7 @@ async function delItem(it) {
   const kids = (id) => items.filter((i) => i.parent === id).flatMap((k) => [k, ...(k.type === 'folder' ? kids(k.id) : [])]);
   const all = [it, ...(it.type === 'folder' ? kids(it.id) : [])];
   if (!confirm('„' + it.name + '“' + (all.length > 1 ? ' und alles darin' : '') + ' endgültig löschen?')) return;
-  for (const x of all) { if (x.type === 'notebook') { const bl = new Set(x.pdf ? [x.pdf] : []); for (const p of x.pages || []) { const pg = await dbGet('pages', p); if (pg?.bg?.pdf) bl.add(pg.bg.pdf); if (pg?.bg?.img) { bl.add(pg.bg.img); delete imgCache[pg.bg.img]; } await dbDel('pages', p); } for (const b of bl) await dbDel('blobs', b); } await dbDel('items', x.id); }
+  for (const x of all) { if (x.type === 'notebook') { const bl = new Set(x.pdf ? [x.pdf] : []); for (const p of x.pages || []) { const pg = await dbGet('pages', p); if (pg?.bg?.pdf) bl.add(pg.bg.pdf); if (pg?.bg?.img) { bl.add(pg.bg.img); dropImg(pg.bg.img); } await dbDel('pages', p); } for (const b of bl) await dbDel('blobs', b); } if (x.type === 'notebook') for (const v of (await dbAll('vault')).filter((r) => r.nb === x.id)) await dbDel('vault', v.id); await dbDel('items', x.id); }
   await loadItems(); renderLib();
 }
 function renameItem(it) {
@@ -140,21 +140,24 @@ $('impBtn').onclick = () => {
 $('file').onchange = async (e) => {
   const fs = [...e.target.files]; e.target.value = '';
   try {
-    const loose = [];
+    const loose = [], errs = [];
     for (const f of fs) {
-      if (/\.zip$/i.test(f.name)) await importZip(f);
-      else if (isPdf(f)) await importPdf(await f.arrayBuffer(), f.name.replace(/\.pdf$/i, ''), cwd);
-      else if (isImg(f)) loose.push(f);
-      else if (isTxt(f)) { const recs = await pagesFromFile(f); await makeNb(f.name.replace(/\.[^.]+$/, ''), cwd, recs); }
-      else throw new Error('„' + f.name + '“: Dateityp nicht unterstützt (Word/PowerPoint bitte als PDF exportieren)');
+      try {
+        if (/\.zip$/i.test(f.name)) await importZip(f);
+        else if (isPdf(f)) await importPdf(await f.arrayBuffer(), f.name.replace(/\.pdf$/i, ''), cwd);
+        else if (isImg(f)) loose.push(f);
+        else if (isTxt(f)) { const recs = await pagesFromFile(f); await makeNb(f.name.replace(/\.[^.]+$/, ''), cwd, recs); }
+        else throw new Error('„' + f.name + '“: Dateityp nicht unterstützt (Word/PowerPoint bitte als PDF exportieren)');
+      } catch (x) { console.error(x); errs.push(x.message); }
     }
     if (loose.length) {
       loose.sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
       const recs = []; let n = 0;
-      for (const f of loose) { toast('Bild ' + (++n) + '/' + loose.length + ' …', 0); recs.push(...await pagesFromFile(f)); }
-      await makeNb(loose.length === 1 ? loose[0].name.replace(/\.[^.]+$/, '') : 'Bilder ' + new Date().toLocaleDateString('de-DE'), cwd, recs);
+      for (const f of loose) { toast('Bild ' + (++n) + '/' + loose.length + ' …', 0); try { recs.push(...await pagesFromFile(f)); } catch (x) { errs.push(x.message); } }
+      if (recs.length) await makeNb(loose.length === 1 ? loose[0].name.replace(/\.[^.]+$/, '') : 'Bilder ' + new Date().toLocaleDateString('de-DE'), cwd, recs);
     }
-    await loadItems(); renderLib(); toast('Import fertig ✓');
+    await loadItems(); renderLib();
+    if (errs.length) toast('Import mit Fehlern: ' + errs.join(' · ').slice(0, 300), 9000); else toast('Import fertig ✓');
   } catch (x) { console.error(x); toast('Import-Fehler: ' + x.message, 6000); await loadItems(); renderLib(); }
 };
 async function importZip(file) {
@@ -197,11 +200,14 @@ const EXT_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif:
 const isPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 const isImg = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|gif|webp|heic|heif|bmp)$/i.test(f.name);
 const isTxt = (f) => /^text\//.test(f.type) || /\.(txt|md)$/i.test(f.name);
-const imgCache = {};
-async function getImg(id) {
-  if (imgCache[id]) return imgCache[id];
-  const b = await dbGet('blobs', id); if (!b) return null;
-  return imgCache[id] = await createImageBitmap(new Blob([b.data], { type: b.type || 'image/jpeg' }));
+const imgCache = new Map();   // id -> Promise<ImageBitmap>, höchstens 4 gleichzeitig (Speicher!)
+function dropImg(id) { const p = imgCache.get(id); imgCache.delete(id); if (p) p.then((b) => b && b.close && b.close()).catch(() => {}); }
+function getImg(id) {
+  if (imgCache.has(id)) { const p = imgCache.get(id); imgCache.delete(id); imgCache.set(id, p); return p; }
+  const p = (async () => { const b = await dbGet('blobs', id); return b ? createImageBitmap(new Blob([b.data], { type: b.type || 'image/jpeg' })) : null; })();
+  imgCache.set(id, p); p.catch(() => imgCache.delete(id));
+  while (imgCache.size > 4) dropImg(imgCache.keys().next().value);
+  return p;
 }
 async function imagePage(f) {
   let buf = await f.arrayBuffer(), type = f.type || EXT_MIME[f.name.split('.').pop().toLowerCase()] || 'image/jpeg', bmp;
@@ -210,12 +216,13 @@ async function imagePage(f) {
   if (big > 3000 || buf.byteLength > 6e6) { // sehr große Fotos verkleinern, spart Speicher
     const k = Math.min(1, 3000 / big), c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
-    const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', .9));
+    const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', .9)); c.width = c.height = 0;
     if (bl) { buf = await bl.arrayBuffer(); type = 'image/jpeg'; bmp.close?.(); bmp = await createImageBitmap(bl); }
   }
-  const id = uid(); await dbPut('blobs', { id, data: buf, type }); imgCache[id] = bmp;
+  const id = uid(); await dbPut('blobs', { id, data: buf, type });
   const rec = { id: uid(), bg: { kind: 'img', img: id }, h: Math.round(PW * bmp.height / bmp.width), strokes: [], texts: [] };
-  await dbPut('pages', rec); return [rec];
+  try { await dbPut('pages', rec); } catch (x) { await dbDel('blobs', id).catch(() => {}); throw x; } finally { bmp.close && bmp.close(); }
+  return [rec];
 }
 function wrapText(text) {
   const c = document.createElement('canvas').getContext('2d'); c.font = TXT_FONT; const maxW = PW - 120, lines = [];
@@ -346,7 +353,7 @@ function layout(i) {
   const e = els[i], pg = pagesData[i];
   e.div.style.width = PW * T.zoom + 'px'; e.div.style.height = pg.h * T.zoom + 'px';
 }
-const MAXPX = 12e6;   // iOS-Safari: Canvas-Flaeche begrenzen (sonst weiss/Absturz)
+const MAXPX = 8e6;   // iOS-Safari: Canvas-Flaeche begrenzen (sonst weiss/Absturz)
 function canvasSize(pg) {
   let w = Math.round(PW * T.zoom * DPR), h = Math.round(pg.h * T.zoom * DPR);
   if (w * h > MAXPX) { const f = Math.sqrt(MAXPX / (w * h)); w = Math.round(w * f); h = Math.round(h * f); }
@@ -410,10 +417,11 @@ const pend = new Map(); // Seiten-ID -> Timer
 const saveErr = (x) => { console.error(x); toast('Speichern fehlgeschlagen: ' + (x && x.message || x), 6000); };
 function save(i) { const pg = pagesData[i]; if (!pg) return; clearTimeout(pend.get(pg.id)); pend.set(pg.id, setTimeout(() => { pend.delete(pg.id); dbPut('pages', pg).catch(saveErr); }, 400)); }
 function cancelSave(id) { clearTimeout(pend.get(id)); pend.delete(id); }
-function pushUndo(a) { undoS.push(a); redoS = []; if (undoS.length > 200) undoS.shift(); syncUndo(); }
+function pushUndo(a) { a.pid = pagesData[a.i] && pagesData[a.i].id; undoS.push(a); redoS = []; if (undoS.length > 200) undoS.shift(); syncUndo(); }
 function syncUndo() { $('undo').disabled = !undoS.length; $('redo').disabled = !redoS.length; }
 function shiftItems(items, dx, dy) { for (const it of items) { if (it.pts) it.pts.forEach((p) => { p[0] += dx; p[1] += dy; }); else { it.x += dx; it.y += dy; } } }
 function apply(a, undo) {
+  if (a.pid) { const k = pagesData.findIndex((p) => p.id === a.pid); if (k < 0) return; a.i = k; }
   const pg = pagesData[a.i]; if (!pg) return;
   clearSel();
   if (a.op === 'move') { shiftItems(a.items, undo ? -a.dx : a.dx, undo ? -a.dy : a.dy); redrawInk(a.i); save(a.i); return; }
@@ -556,11 +564,12 @@ function attachInk(i) {
     if (Math.abs(P.z - P.z0) < 0.005) return;
     zoomLive(P.z, P.A, P.mx, P.my); zoomSettle();
   }
-  sc.addEventListener('wheel', (ev) => { if (!ev.ctrlKey) return; ev.preventDefault(); zoomTo(T.zoom * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY); }, { passive: false });
+  G.stopMom = stopMom; let wt = 0;
+  sc.addEventListener('wheel', (ev) => { if (!ev.ctrlKey) return; ev.preventDefault(); const A = anchorAt(ev.clientX, ev.clientY); zoomLive(T.zoom * Math.exp(-ev.deltaY * 0.01), A, ev.clientX, ev.clientY); clearTimeout(wt); wt = setTimeout(zoomSettle, 160); }, { passive: false });
   sc.addEventListener('pointerdown', (ev) => {
     if (ev.pointerType === 'touch') stopMom();
     if (ev.pointerType === 'pen') {
-      G.penActive = true; cancelDraw(); endPinch();
+      stopMom(); G.penActive = true; cancelDraw(); endPinch();
       G.pts.forEach((_, id) => G.ign.add(id)); G.pts.clear(); return;
     }
     if (ev.pointerType !== 'touch') return;
@@ -677,6 +686,7 @@ function anchorAt(ax, ay) {
   return { k, offY: d0 ? (cy - d0.offsetTop) / T.zoom : 0, offX: d0 ? (cx - d0.offsetLeft) / T.zoom : 0, ax, ay };
 }
 function zoomLive(z, A, dx, dy) {   // nur Layout, kein Neuzeichnen (Bitmaps werden gestreckt)
+  G.stopMom && G.stopMom();
   const sc = $('scroll'), R = sc.getBoundingClientRect(), d0 = els[A.k] && els[A.k].div;
   T.zoom = Math.min(3, Math.max(.4, z)); els.forEach((e, n) => layout(n));
   if (!d0) return;
@@ -771,7 +781,7 @@ function markThumb() { document.querySelectorAll('#side canvas').forEach((c) => 
 async function pageJpeg(pg, w = 1400) {
   const c = document.createElement('canvas'); c.width = w; c.height = Math.round(w * pg.h / PW); const ctx = c.getContext('2d');
   await drawBg(ctx, pg, w / PW); drawInk(ctx, pg, w / PW);
-  return c.toDataURL('image/jpeg', .85).split(',')[1];
+  const out = c.toDataURL('image/jpeg', .85).split(',')[1]; c.width = c.height = 0; return out;
 }
 $('aiBtn').onclick = () => {
   let pw = '', fach = NB.name; try { pw = localStorage.getItem('nf_pw') || ''; } catch {}

@@ -9,14 +9,9 @@
   /* ---------- (a) Helfer ---------- */
   function djb2(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
   function pageHash(pg) {
-    let np = 0, sum = 0;
     const strokes = pg.strokes || [];
-    for (const s of strokes) for (const p of (s.pts || [])) {
-      np++;
-      if (Array.isArray(p)) sum += Math.round(p[0]) + Math.round(p[1]) * 3;
-      else if (p) sum += Math.round(p.x || 0) + Math.round(p.y || 0) * 3;
-    }
-    return djb2(JSON.stringify(pg.bg || {}) + '|' + strokes.length + '|' + np + '|' + sum + '|' + JSON.stringify(pg.texts || []));
+    const geo = strokes.map((s) => (s.t || '') + (s.c || '') + ':' + (s.pts || []).map((p) => Array.isArray(p) ? Math.round(p[0]) + ',' + Math.round(p[1]) : p ? Math.round(p.x || 0) + ',' + Math.round(p.y || 0) : '').join(';')).join('|');
+    return djb2(JSON.stringify(pg.bg || {}) + '#' + geo + '#' + JSON.stringify(pg.texts || []));
   }
   const hasInk = (pg) => !!((pg.strokes && pg.strokes.length) || (pg.texts && pg.texts.length));
   const hasContent = (pg) => hasInk(pg) || (pg.bg && (pg.bg.kind === 'pdf' || pg.bg.kind === 'img' || pg.bg.kind === 'text'));
