@@ -1,0 +1,14 @@
+node_modules
+.wrangler
+.dev.vars
+__pycache__
+daten
+.env
+*.env
+*.key
+daten/
+# alte Cloudflare-Worker-Variante (benötigt serverseitigen Schlüssel) – nicht Teil des Projekts
+src/
+wrangler.jsonc
+notizen-fragen.service
+.DS_Store

@@ -1,0 +1,1 @@
+{ "name": "notizen-fragen", "private": true, "scripts": { "start": "uv run python server.py" } }

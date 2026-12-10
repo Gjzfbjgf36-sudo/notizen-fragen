@@ -1,0 +1,22 @@
+# Beispiel für den Server-Modus (Claude-Abo) als systemd-Dienst. Pfade und Benutzer anpassen.
+[Unit]
+Description=Notizen-Fragen
+After=network-online.target
+
+[Service]
+User=notizen
+WorkingDirectory=/srv/notizen-fragen
+# Enthält APP_PASSWORD=... und CLAUDE_CODE_OAUTH_TOKEN=...  (chmod 600, gehört NICHT ins Repo)
+EnvironmentFile=/etc/notizen-fragen.env
+Environment=PORT=14840
+Environment=DATEN=/srv/notizen-fragen/daten
+ExecStart=/usr/bin/python3 /srv/notizen-fragen/server.py
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/notizen-fragen/daten
+
+[Install]
+WantedBy=multi-user.target
