@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Notizen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Notizen</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com; font-src 'self' data: blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<style>
+:root{--bg:#e9ebf0;--card:#fff;--tx:#1c1c1e;--mut:#8a8d98;--ac:#2f6bff;--bd:#d9dce4;--bar:#fbfbfd}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{touch-action:none;margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+button{font:inherit;border:0;background:none;color:inherit;cursor:pointer}
+.view{position:absolute;inset:0;display:none;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.view.on{display:flex}
+.top{display:flex;align-items:center;gap:6px;padding:8px 14px;background:var(--bar);border-bottom:1px solid var(--bd);min-height:54px}
+.top h2{margin:0;font-size:19px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{padding:9px 14px;border-radius:10px;font-weight:600;color:var(--ac)}
+.btn.fill{background:var(--ac);color:#fff}
+.btn:active{background:#0001}.btn.fill:active{opacity:.8}
+.ib{width:42px;height:42px;border-radius:10px;font-size:20px;display:grid;place-items:center}
+.ib.on{background:#2f6bff22;color:var(--ac)}
+.ib:disabled{opacity:.3}
+/* Bibliothek */
+#lib .body{flex:1;overflow:auto;padding:18px 22px 60px}
+.crumb{color:var(--mut);font-size:14px;margin-bottom:14px}.crumb a{color:var(--ac);cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:26px 20px}
+.it{text-align:center}
+.cov{aspect-ratio:3/4;border-radius:6px 12px 12px 6px;box-shadow:0 3px 10px #0003;position:relative;overflow:hidden;display:grid;place-items:center}
+.cov::before{content:"";position:absolute;left:0;top:0;bottom:0;width:10px;background:#0002}
+.cov span{background:#fffd;padding:3px 10px;font-size:13px;border-radius:4px;max-width:80%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fold{aspect-ratio:4/3;display:grid;place-items:center;filter:drop-shadow(0 3px 5px #0003)}
+.it b{display:block;margin-top:8px;font-size:15px;word-break:break-word}
+.it small{color:var(--mut)}
+.it .x{position:absolute;top:-8px;right:-8px;width:28px;height:28px;border-radius:50%;background:#ff3b30;color:#fff;font-weight:700;display:none}
+.edit .it .x{display:block}.edit .cov,.edit .fold{animation:wig .35s infinite alternate}
+@keyframes wig{from{transform:rotate(-1.2deg)}to{transform:rotate(1.2deg)}}
+.leer{color:var(--mut);text-align:center;margin-top:90px;line-height:1.8}
+/* Notizbuch */
+#nb{background:#bfc3cc}
+#side{position:absolute;left:0;top:calc(54px + env(safe-area-inset-top));bottom:0;width:150px;background:var(--bar);border-right:1px solid var(--bd);overflow:auto;padding:10px;display:none;z-index:5}
+#side.on{display:block}
+#side canvas{width:100%;display:block;margin-bottom:4px;border:2px solid transparent;border-radius:3px;background:#fff;box-shadow:0 1px 4px #0003}
+#side canvas.cur{border-color:var(--ac)}
+#side small{display:block;text-align:center;color:var(--mut);margin-bottom:10px}
+#scroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:18px 0 120px;position:relative;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#pages{transform-origin:0 0;will-change:auto;margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:16px;width:max-content;min-width:100%}
+.pg{background:#fff;box-shadow:0 2px 12px #0004;position:relative;flex:none}
+.pg canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+.pg .ink{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+#selbar{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);background:#fff;border-radius:16px;box-shadow:0 8px 30px #0004;padding:6px;z-index:8;display:none;gap:2px}
+#selbar.on{display:flex}
+#selbar button{padding:10px 16px;border-radius:10px;font-weight:600;font-size:15px}
+#selbar button:active{background:#0001}
+.tools{display:flex;align-items:center;gap:2px;flex:1;overflow-x:auto;scrollbar-width:none}
+.tools::-webkit-scrollbar{display:none}
+.sep{width:1px;height:26px;background:var(--bd);margin:0 6px;flex:none}
+.sw{width:28px;height:28px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--bd);flex:none;margin:0 3px}
+.sw.on{box-shadow:0 0 0 2.5px var(--ac)}
+.wd{flex:none;width:36px;height:36px;display:grid;place-items:center;border-radius:8px}
+.wd i{display:block;background:var(--tx);border-radius:50%}.wd.on{background:#2f6bff22}
+#pnum{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);background:#000a;color:#fff;border-radius:16px;padding:5px 14px;font-size:14px;z-index:4;pointer-events:none}
+/* Dialoge */
+.ov{position:fixed;inset:0;background:#0006;display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.ov.on{display:flex}
+.dlg{background:var(--card);border-radius:18px;padding:20px;width:min(560px,100%);max-height:92%;overflow:auto;-webkit-user-select:text;user-select:text}
+.dlg h3{margin:0 0 12px;font-size:20px}
+.dlg label{display:block;font-weight:600;font-size:14px;margin:12px 0 5px}
+.dlg input,.dlg textarea,.dlg select{width:100%;font:inherit;padding:11px;border:1px solid var(--bd);border-radius:10px;background:#f6f7fa;color:var(--tx)}
+.dlg .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{padding:9px 15px;border-radius:999px;background:#eef1f8;font-weight:600;border:2px solid transparent}
+.chip.on{border-color:var(--ac);color:var(--ac);background:#e8efff}
+.cols{display:flex;gap:10px;flex-wrap:wrap}.cols .c{width:38px;height:38px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px var(--bd)}.cols .c.on{box-shadow:0 0 0 3px var(--ac)}
+.q{border-left:6px solid #0ea5a4;background:#f6f8fb;border-radius:10px;padding:12px 14px;margin:10px 0}
+.q.sehrgut{border-left-color:#d97706}
+.q .tag{font-size:12px;font-weight:700;text-transform:uppercase;color:#0ea5a4}.q.sehrgut .tag{color:#d97706}
+.q h4{margin:3px 0 6px;font-size:18px;line-height:1.35}
+.q p{margin:4px 0;color:var(--mut);font-size:14px}
+.q details{font-size:14px;color:var(--mut)}.q summary{color:var(--ac);font-weight:600;padding:4px 0}
+.q.star{background:#e8efff}
+.err{color:#d11;font-weight:600;margin-top:10px}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#000c;color:#fff;border-radius:14px;padding:10px 18px;z-index:99;display:none;max-width:90%}
+.hint{font-size:13px;color:var(--mut);margin-top:8px}
+
+:root{--bg:#f2f2f7;--bar:#f9f9fb}
+#lib{flex-direction:row}
+#lsb{width:250px;background:#e8e8ee;border-right:1px solid var(--bd);padding:calc(18px + env(safe-area-inset-top)) 12px 12px;flex:none;display:flex;flex-direction:column;gap:2px}
+#lsb h1{font-size:13px;color:var(--mut);margin:0 10px 10px;font-weight:600;letter-spacing:.04em}
+#lsb button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border-radius:10px;font-size:17px}
+#lsb button.on{background:#d3d3dc;font-weight:600}
+#lsb svg{width:22px;height:22px;flex:none;color:var(--ac)}
+#lsb .n{margin-left:auto;color:var(--mut);font-size:14px;font-weight:400}
+#lmain{flex:1;display:flex;flex-direction:column;min-width:0}
+#lib .top{background:transparent;border:0;padding:calc(14px + env(safe-area-inset-top)) 22px 4px;min-height:0;flex-wrap:wrap}
+#lib .top h2{font-size:34px;font-weight:700;flex:1 1 100%;order:-1}
+#q{flex:1;min-width:140px;max-width:340px;border:0;border-radius:10px;background-color:#e3e3e8;padding:9px 12px 9px 34px;font:inherit;color:var(--tx);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238a8d98' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='M11 11l4 4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:10px center;-webkit-user-select:text;user-select:text}
+#plus{width:40px;height:40px;border-radius:50%;background:var(--ac);color:#fff;font-size:28px;line-height:1;display:grid;place-items:center;margin-left:auto}
+#lib .body{padding-top:10px}
+.cov{border-radius:4px 10px 10px 4px}
+.it b{font-weight:600;font-size:15px}
+.it .rel{position:relative}
+.it .fav{position:absolute;top:6px;right:8px;color:#ffc400;font-size:18px;z-index:2}
+#nb .top{background:var(--bar);padding:6px 12px;gap:4px}
+#nb .ttl{font-weight:600;max-width:18vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 8px}
+#nb .tools{justify-content:safe center;gap:4px}
+#tools .tb{width:46px;height:42px;border-radius:12px;display:grid;place-items:center;color:#55586a;position:relative;flex:none}
+#tools .tb svg{width:26px;height:26px}
+#tools .tb.on{color:var(--ac);background:#2f6bff1f}
+#tools .tb .dot{position:absolute;right:6px;bottom:5px;width:10px;height:10px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #0003}
+#pop{position:absolute;top:calc(58px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#fff;border-radius:16px;box-shadow:0 8px 30px #0004;padding:14px 16px;z-index:20;display:none;min-width:260px}
+#pop.on{display:block}
+#pop small{display:block;color:var(--mut);font-weight:600;font-size:12px;margin:6px 0;letter-spacing:.04em}
+#pop .row2{display:flex;align-items:center;flex-wrap:wrap}
+#more{position:absolute;right:10px;top:calc(58px + env(safe-area-inset-top));background:#fff;border-radius:14px;box-shadow:0 8px 30px #0004;padding:6px;z-index:20;display:none;min-width:230px}
+#more.on{display:block}
+#more button{display:flex;width:100%;gap:12px;align-items:center;padding:12px 14px;border-radius:10px;text-align:left;font-size:16px}
+#more button:active{background:#0001}
+#more hr{border:0;border-top:1px solid var(--bd);margin:4px 0}
+#nb{background:#d1d1d6}
+#side{background:#f2f2f7;width:170px}
+.menu button{display:flex;width:100%;gap:12px;align-items:center;padding:14px;border-radius:12px;font-size:17px;text-align:left}
+.menu button:active{background:#0001}
+@media(max-width:820px){#lsb{width:76px;padding-left:6px;padding-right:6px}#lsb button{justify-content:center;padding:12px 0}#lsb button span,#lsb .n,#lsb h1{display:none}}
+
+/* UI-Pass: Touch-Ziele >=44px, Abstand >=8px, Kontrast, Fokus, Dunkelmodus, reduzierte Bewegung */
+:root{--mut:#6a6d7a;--tx:#16171d;--bd:#d4d7e0}
+.ib,#tools .tb{min-width:44px;min-height:44px;width:44px;height:44px}
+.btn{min-height:44px}
+#tools{gap:6px}
+.sw{width:32px;height:32px;margin:0 5px}
+.wd{width:44px;height:44px}
+.chip{min-height:44px;display:inline-flex;align-items:center}
+#more button,.menu button,#lsb button{min-height:48px}
+button,.chip,.it,.sw{cursor:pointer;transition:background-color .18s,color .18s,box-shadow .18s,opacity .18s}
+button:focus-visible,.chip:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+input:focus,textarea:focus,select:focus{border-color:var(--ac)}
+.cov:active,.fold:active{transform:scale(.97)}
+.cov,.fold{transition:transform .15s}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media(prefers-color-scheme:dark){
+  :root{--bg:#101116;--card:#1b1c24;--tx:#f1f2f6;--mut:#a3a6b4;--ac:#6c9bff;--bd:#2f313d;--bar:#17181f}
+  #lsb{background:#16171d}#lsb button.on{background:#2a2c39}
+  #q{background-color:#232430}
+  #nb{background:#26272f}#side{background:#16171d}
+  #pop,#more,.dlg{background:#1f2029;color:var(--tx)}
+  #pop small{color:var(--mut)}
+  .dlg input,.dlg textarea,.dlg select{background:#14151b;color:var(--tx);border-color:var(--bd)}
+  .chip{background:#2a2c39;color:var(--tx)}.chip.on{background:#26365e;color:#cfe0ff;border-color:var(--ac)}
+  .q{background:#171820}.q.star{background:#1d2b4d}
+  #tools .tb{color:#c7c9d6}#tools .tb.on{background:#6c9bff2e;color:var(--ac)}
+  #tools .tb .dot{border-color:#17181f}
+  .it .fav{color:#ffd24a}
+}
+.sw.add{display:inline-grid;place-items:center;position:relative;overflow:hidden;background:conic-gradient(#e5484d,#f5a524,#ffe14a,#30a46c,#2f6bff,#8e4ec6,#e5484d);color:#fff;font-weight:700;font-size:18px;text-shadow:0 0 3px #000a}
+.sw.add input{position:absolute;inset:0;opacity:0;width:100%;height:100%;border:0;padding:0;cursor:pointer}
+#addEnd{margin:6px 0 40px;padding:0 26px;min-height:52px;border-radius:26px;background:var(--ac);color:#fff;font-weight:600;display:inline-flex;align-items:center;gap:8px;box-shadow:0 4px 14px #0003;flex:none}
+</style>
+</head>
+<body>
+
+<!-- BIBLIOTHEK -->
+<section class="view on" id="lib">
+  <nav id="lsb">
+    <h1>BIBLIOTHEK</h1>
+    <button data-sec="docs" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>Dokumente</span><b class="n" id="nDocs"></b></button>
+    <button data-sec="fav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span>Favoriten</span><b class="n" id="nFav"></b></button>
+    <button data-sec="trash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>Papierkorb</span><b class="n" id="nTr"></b></button>
+  </nav>
+  <div id="lmain">
+    <div class="top">
+      <h2 id="libTitle">Dokumente</h2>
+      <input id="q" type="search" placeholder="Suchen">
+      <button class="btn" id="editBtn">Auswählen</button>
+      <button id="plus" aria-label="Neu">+</button>
+    </div>
+    <span hidden><button id="newFold"></button><button id="newNb"></button><button id="impBtn"></button></span>
+    <div class="body" id="libBody"><div class="crumb" id="crumb"></div><div class="grid" id="grid"></div></div>
+  </div>
+</section>
+
+<!-- NOTIZBUCH -->
+<section class="view" id="nb">
+  <div class="top">
+    <button class="ib" id="back" title="Bibliothek"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="ib" id="sideBtn" title="Seiten"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    <span class="ttl" id="ttl"></span>
+    <div class="tools" id="tools">
+      <button class="tb on" data-t="pen" title="Stift"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14 7l3 3"/></svg><i class="dot" id="dotPen"></i></button>
+      <button class="tb" data-t="er" title="Radierer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20h11M5.5 14.5l8-8a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 18H8l-2.5-2.5a1.4 1.4 0 0 1 0-1z"/></svg></button>
+      <button class="tb" data-t="hl" title="Textmarker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l-4 2 1-4 9-10 4 4z"/><path d="M13 8l4 4"/></svg><i class="dot" id="dotHl"></i></button>
+      <button class="tb" data-t="lasso" title="Lasso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4c4.4 0 8 2.2 8 5s-3.6 5-8 5-8-2.2-8-5 3.6-5 8-5z" stroke-dasharray="3 2.4"/><path d="M9 14c-.6 1.6-1.6 2.6-3 3 1.6 1.6 3.6 2 5 1"/></svg></button>
+      <button class="tb" data-t="tx" title="Text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6V5h14v1M12 5v14M9 19h6"/></svg></button>
+      <span class="sep"></span>
+      <button class="ib" id="undo" title="Rückgängig"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10" transform="translate(0 -2)"/></svg></button>
+      <button class="ib" id="redo" title="Wiederholen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7l5 5-5 5M20 12H10a5 5 0 0 0 0 10" transform="translate(0 -2)"/></svg></button>
+    </div>
+    <button class="ib" id="vaultBtn" title="Vault (gelesene Notizen)" aria-label="Vault"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6"/></svg></button><span id="vstat" style="font-size:12px;color:var(--mut);white-space:nowrap"></span>
+    <button class="btn fill" id="aiBtn" aria-label="Fragen erzeugen"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg> Fragen</button>
+    <button class="ib" id="moreBtn" title="Mehr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+  </div>
+  <div id="pop"><small>FARBE</small><div class="row2" id="cols"></div><small id="wdsT">STRICHSTÄRKE</small><div class="row2" id="wds"></div><div class="hint" id="colHint" style="max-width:300px">Mit ＋ eigene Farbe wählen. Farbe lange drücken = entfernen.</div><button class="btn" id="resetCols" style="min-height:36px;padding:4px 8px;font-size:13px">Standardfarben</button></div>
+  <div id="more">
+    <button id="addPg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 9v6M9 12h6"/></svg>Seite einfügen</button>
+    <button id="clrPg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19l7-14 7 14M8 14h8"/></svg>Seite leeren (Schrift entfernen)</button>
+    <button id="delPg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Seite löschen</button>
+    <hr>
+    <button id="zIn">＋ &nbsp;Vergrößern</button><button id="zOut">－ &nbsp;Verkleinern</button>
+    <hr>
+    <button id="pdfAdd"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 17v-6M9 14l3-3 3 3"/></svg>PDF / Bild / Text hinzufügen</button>
+    <hr>
+    <button id="fingerBtn">Mit Finger zeichnen</button>
+  </div>
+  <div id="side"></div>
+  <div id="scroll"><div id="pages"></div></div>
+  <div id="pnum"></div>
+  <div id="selbar"><button id="selDel">Löschen</button><button id="selCol">Farbe</button><button id="selDup">Duplizieren</button><button id="selX">Schließen</button></div>
+</section>
+
+<div class="ov" id="ov"><div class="dlg" id="dlg"></div></div>
+<div id="toast"></div>
+<input type="file" id="file2" accept="application/pdf,.pdf,image/*,.txt,.md,text/plain" multiple hidden>
+<input type="file" id="file" accept="application/pdf,.pdf,.zip,application/zip,image/*,.txt,.md,text/plain" multiple hidden>
+
+<script src="app.js"></script>
+
+<script src="direct.js"></script>
+<script src="vault.js"></script>
+<script src="live.js"></script>
+</body>
+</html>
